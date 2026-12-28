@@ -8,7 +8,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let path = CommandLine.arguments[1]
     var panel: NSPanel!, view: NSTextView!, scroll: NSScrollView!
     var rows: [Int: Row] = [:], order: [Int] = []
-    var live = "", status = "正在启动…"
+    var live = ["", ""], status = "正在启动…"
     var pin: NSTextField!, pinned = Date.distantPast    // 最新一条发言建议，固定在顶部两分钟
     var offset: UInt64 = 0, rest = Data(), size: CGFloat = 17
 
@@ -101,13 +101,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let text = e["text"] as? String ?? "", id = e["id"] as? Int ?? 0
         switch e["t"] as? String {
         case "status": status = text
-        case "live": live = text
+        case "live": live[e["me"] as? Bool == true ? 1 : 0] = text
         case "line", "tip":
             if rows[id] == nil { order.append(id) }
             if e["t"] as? String == "tip" { pin.stringValue = "🎤 " + text; pinned = Date() }
             rows[id] = Row(time: e["time"] as? String ?? "", text: text, other: "", tip: e["t"] as? String == "tip",
                            wait: e["wait"] as? Bool ?? false, me: e["me"] as? Bool ?? false)
-            if e["t"] as? String == "line" { live = "" }
+            if e["t"] as? String == "line" { live[e["me"] as? Bool == true ? 1 : 0] = "" }
         case "trans": rows[id]?.other = text
         default: break
         }
@@ -132,7 +132,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if !r.other.isEmpty || r.wait { add(r.other.isEmpty ? "…" : r.other, size, .labelColor, .medium, gap: 12) }
             }
         }
-        if !live.isEmpty { add(live, size - 3, .tertiaryLabelColor, gap: 8) }
+        if !live[0].isEmpty { add(live[0], size - 3, .tertiaryLabelColor, gap: 8) }
+        if !live[1].isEmpty { add("我：" + live[1], size - 3, .systemTeal.withAlphaComponent(0.6), gap: 8) }
         if !status.isEmpty { add(status, 11, .systemOrange) }
         view.textStorage?.setAttributedString(out)
         // 用户往上翻看时，不把画面拉回底部

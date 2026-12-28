@@ -200,10 +200,11 @@ def run(a):
         class Speaker:
             def __init__(self, who):
                 self.who, self.levels = who, deque(maxlen=150)   # 最近 30 秒的音量
+                self.peeked = 0.0
                 self.clear()
 
             def clear(self):
-                self.buf, self.silent, self.voiced = [], 0, 0
+                self.buf, self.silent, self.voiced, self.language = [], 0, 0, None
 
             def loud(self, c):
                 v = float(np.sqrt(np.mean(c ** 2)))
@@ -214,11 +215,14 @@ def run(a):
 
         speakers = {who: Speaker(who) for who in sources}
         heard = deque(maxlen=6)                        # 对方最近说的话，用来去掉外放时的回声
-        count, peeked = 0, 0.0
+        count, jobs = 0, deque()                       # jobs：等着翻译的句子
 
-        def recognize(pcm):
-            r = mlx_whisper.transcribe(np.concatenate(pcm), path_or_hf_repo=speech,
+        def recognize(sp):
+            # 判断语言要占一半时间，所以一句话听到 2 秒以上后只判断一次
+            r = mlx_whisper.transcribe(np.concatenate(sp.buf), path_or_hf_repo=speech, language=sp.language,
                                        condition_on_previous_text=False, initial_prompt=a.terms or None)
+            if len(sp.buf) >= 10:
+                sp.language = r["language"]
             return " ".join(s["text"].strip() for s in r["segments"]
                             if s["no_speech_prob"] < 0.6 and s["compression_ratio"] < 2.4).strip()
 
@@ -233,41 +237,52 @@ def run(a):
 
         def flush(sp):
             nonlocal count
-            pcm, v = sp.buf, sp.voiced
+            text = recognize(sp) if sp.voiced >= 3 else ""
             sp.clear()
-            text = recognize(pcm) if v >= 3 else ""
             if sp.who == "我" and "对方" in speakers and text:
                 near = speakers["对方"]                 # 对方的话可能还没转完，也拿来比
-                if echo(text) or (near.voiced >= 3 and (heard.append(recognize(near.buf)) or echo(text))):
+                if echo(text) or (near.voiced >= 3 and (heard.append(recognize(near)) or echo(text))):
                     text = ""
+            me = sp.who == "我"
             if not text:
-                show("live", text="")
+                show("live", text="", me=me)
                 return
-            if sp.who == "对方":
+            if not me:
                 heard.append(text)
-            now, other = time.strftime("%H:%M:%S"), ""
+            now = time.strftime("%H:%M:%S")
             count += 1
             emit(f"[{now}] {sp.who}：{text}")
-            show("line", id=count, time=now, text=text, me=sp.who == "我", wait=bool(translate))
-            if translate:
-                try:
-                    chinese = len(re.findall(r"[\u4e00-\u9fff]", text)) > len(re.findall(r"[A-Za-z]+", text))
-                    for other in translate(text, chinese):
-                        show("trans", id=count, text=other)
-                except Exception as e:
-                    other = other or "（这句没翻出来）"
-                    show("trans", id=count, text=other)
-                    print(f"translate: {e!r}", file=sys.stderr)
+            show("line", id=count, time=now, text=text, me=me, wait=bool(translate))
+            chinese = len(re.findall(r"[\u4e00-\u9fff]", text)) > len(re.findall(r"[A-Za-z]+", text))
+            jobs.append([count, f"**[{now}] {sp.who}**\n\n{text}\n\n", translate(text, chinese) if translate else iter(()), ""])
+
+        def step():
+            """翻译往前走一个词。翻译和识别轮流进行，翻译时字幕也不会停住。"""
+            job = jobs[0]
+            n, head, words, other = job
+            try:
+                job[3] = next(words)
+                show("trans", id=n, text=job[3])
+                return
+            except StopIteration:
+                pass
+            except Exception as e:
+                other = other or "（这句没翻出来）"
+                show("trans", id=n, text=other)
+                print(f"translate: {e!r}", file=sys.stderr)
+            jobs.popleft()
             with out.open("a") as f:
-                f.write(f"**[{now}] {sp.who}**\n\n{text}\n\n" + (f"{other}\n\n" if other else ""))
+                f.write(head + (f"{other}\n\n" if other else ""))
 
         end = time.time() + a.max_hours * 3600
         while not (done.is_set() and audio.empty()):
             if time.time() > end and not done.is_set():
                 emit(f"STATUS 已到 {a.max_hours:g} 小时上限，自动停止"); quit_()
             try:
-                who, c = audio.get(timeout=0.5)
+                who, c = audio.get(block=not jobs, timeout=0.5)
             except queue.Empty:
+                if jobs:
+                    step()
                 continue
             sp = speakers[who]
             if c is None:
@@ -279,14 +294,18 @@ def run(a):
             if sp.voiced:
                 sp.buf.append(c)
             sec = len(sp.buf) * 0.2
-            # 尽量在停顿处断句，连着说不停时最长 14 秒
-            if sp.voiced and ((sp.silent >= 4 and sec >= 6) or (sp.silent >= 2 and sec >= 9) or sp.silent >= 10 or sec >= 14):
+            # 停顿约 1 秒就断句；连着说时找短停顿断开，最长 14 秒
+            if sp.voiced and ((sp.silent >= 4 and sec >= 6) or (sp.silent >= 2 and sec >= 9) or sp.silent >= 5 or sec >= 14):
                 flush(sp)
-            elif who == "对方" and sp.voiced >= 5 and audio.qsize() < 6 and time.time() - peeked > 1.5:
-                show("live", text=recognize(sp.buf))   # 话没说完，先显示听到的部分
-                peeked = time.time()
+            elif sp.voiced >= 3 and audio.qsize() < 6 and time.time() - sp.peeked > (2.5 if jobs else 1):
+                # 话没说完，先显示听到的部分。对方正在说话时，麦克风里多半是回声，不显示
+                if who == "对方" or "对方" not in speakers or speakers["对方"].voiced < 3:
+                    show("live", text=recognize(sp), me=who == "我")
+                    sp.peeked = time.time()
         for sp in speakers.values():
             flush(sp)
+        while jobs:
+            step()
     except Exception as e:
         emit(f"STATUS 转写程序出错：{type(e).__name__}: {e}")
         raise

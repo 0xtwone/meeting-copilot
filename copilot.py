@@ -156,7 +156,7 @@ def run(a):
                             m = f"STATUS 正在录{what}"
                         elif s == "DEVICE CHANGED":
                             continue
-                        elif "-3801" in s:
+                        elif s == "NO PERMISSION" or "-3801" in s:
                             m = f"STATUS 缺少权限：系统设置 > 隐私与安全性 > 录屏与系统录音，打开「{APP}」"
                         elif s == "MIC DENIED":
                             m = f"STATUS 录不到你说的话：系统设置 > 隐私与安全性 > 麦克风，打开「{APP}」"

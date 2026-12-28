@@ -68,7 +68,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func layout() {
         let b = panel.contentView!.bounds
         let on = Date().timeIntervalSince(pinned) < 120
-        pin.isHidden = !on
+        if pin.isHidden == on { pin.isHidden = !on; draw() }
         pin.font = .systemFont(ofSize: size, weight: .semibold)
         let w = b.width - 100
         let h = on ? min(pin.sizeThatFits(NSSize(width: w, height: 1000)).height, b.height * 0.5) + 16 : 0
@@ -104,7 +104,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "live": live[e["me"] as? Bool == true ? 1 : 0] = text
         case "line", "tip":
             if rows[id] == nil { order.append(id) }
-            if e["t"] as? String == "tip" { pin.stringValue = "🎤 " + text; pinned = Date() }
+            if e["t"] as? String == "tip" { pin.stringValue = "🎤 " + text; pinned = Date(); pin.isHidden = false }
             rows[id] = Row(time: e["time"] as? String ?? "", text: text, other: "", tip: e["t"] as? String == "tip",
                            wait: e["wait"] as? Bool ?? false, me: e["me"] as? Bool ?? false)
             if e["t"] as? String == "line" { live[e["me"] as? Bool == true ? 1 : 0] = "" }
@@ -123,7 +123,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
             out.append(NSAttributedString(string: s + "\n", attributes: [
                 .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: p]))
         }
-        for id in order.suffix(200) {
+        let top = pin.isHidden ? nil : order.last { rows[$0]?.tip == true }     // 正固定在顶部的建议，下面不重复显示
+        for id in order.suffix(200) where id != top {
             guard let r = rows[id] else { continue }
             if r.tip {
                 add("🎤 " + r.text, size, .systemYellow, .semibold, gap: 12)

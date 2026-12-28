@@ -49,7 +49,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .live: ("record.circle.fill", " 会议中")
         case .finishing: ("pencil.line", " 写纪要")
         }
-        item.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "会议助手")
+        let duck = Bundle.main.image(forResource: "duck")
+        duck?.size = NSSize(width: 18, height: 18)
+        item.button?.image = phase == .idle || phase == .starting ? duck : NSImage(systemSymbolName: name, accessibilityDescription: "会议助手")
         item.button?.contentTintColor = phase == .live ? .systemRed : nil
         item.button?.title = title
     }
@@ -91,17 +93,36 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func start() {
-        // 第一次用会弹出系统的权限请求；没给之前录不到对方的声音
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess()
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-        }
+        guard allowed() else { askPermission(); return }
         phase = .starting
         launch(["copilot.py", "run", "--name", "会议"]) { code, out in
             if code != 0 && self.phase == .starting { self.phase = .idle; self.alert("会议没有启动", String(out.suffix(400))) }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.launch(["coach.py", "live"]) { _, _ in } }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if self.phase == .starting { self.phase = .idle } }
+    }
+
+    /// 每次用新进程查，因为系统会让已经在运行的程序一直记着旧结果。只查，不弹窗。
+    func allowed() -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: root + "/capture"); p.arguments = ["--check"]
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
+
+    /// 没有权限就不开始，只提示一次。
+    func askPermission() {
+        let a = NSAlert()
+        a.messageText = "还差一个权限，才能听到对方的声音"
+        a.informativeText = "在「录屏与系统录音」里打开「会议助手」。如果系统提示「退出并重新打开」，就选它。然后再开始一次会议。\n\n如果开关已经开着却还看到这个提示，先关掉再打开。"
+        a.addButton(withTitle: "打开系统设置"); a.addButton(withTitle: "取消")
+        a.window.level = .floating
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        CGRequestScreenCaptureAccess()                 // 让「会议助手」出现在设置的列表里
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
     }
 
     func stop() {

@@ -11,6 +11,9 @@ final class Out: NSObject, SCStreamOutput, SCStreamDelegate {
   }
   func stream(_ s: SCStream, didStopWithError e: Error){ log("STOPPED \(e)"); exit(2) }
 }
+// 先问系统有没有权限，这一步不会弹窗。没有权限还去录，系统每次都会弹窗。
+if !CGPreflightScreenCaptureAccess() { log("NO PERMISSION"); exit(5) }
+if CommandLine.arguments.contains("--check") { exit(0) }
 let out = Out(); var st: SCStream?
 Task {
   do {

@@ -32,9 +32,9 @@ cd meeting-copilot
 
 Then:
 
-1. Open `~/Applications/会议助手.app`. A waveform icon appears in the menu bar.
+1. Open `~/Applications/会议助手.app`. A duck appears in the menu bar.
 2. Run `claude auth login` in a terminal.
-3. Press `Control + Option + M`. Allow Screen & System Audio Recording and Microphone, then quit and reopen the app.
+3. Press `Control + Option + M`. The app takes you to the Screen & System Audio Recording setting. Allow it, reopen the app when macOS asks, and start again. Allow Microphone too.
 4. After your first meeting, choose to upload and approve Feishu in the browser. Later meetings upload automatically.
 
 To start or stop a meeting, open `mm` from Spotlight or Raycast (it launches the app if needed), or press `Control + Option + M`.

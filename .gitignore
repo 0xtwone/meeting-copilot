@@ -1,0 +1,13 @@
+# 个人内容和会议记录，不要提交
+/config.json
+/about-me.md
+/state/
+/transcripts/
+# 安装和编译出来的文件
+/.venv/
+/feishu/node_modules/
+/capture
+/captions
+/mic
+__pycache__/
+.DS_Store

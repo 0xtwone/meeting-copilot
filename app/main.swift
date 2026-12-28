@@ -1,4 +1,4 @@
-// 会议助手：菜单栏小程序。⌃⌥M 开始会议，再按一次结束，写纪要，问要不要传飞书。
+// 会议助手：菜单栏小程序。⌃⌥M 或 mm 开始会议，再来一次就结束，写纪要，传飞书。
 import AppKit
 import Carbon.HIToolbox
 import ServiceManagement
@@ -22,7 +22,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotOK = RegisterEventHotKey(UInt32(kVK_ANSI_M), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x4D454554, id: 1),
                                     GetApplicationEventTarget(), 0, &hot) == noErr
         if !hotOK { alert("快捷键 ⌃⌥M 被别的程序占用了", "可以先从菜单栏图标开始会议。") }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(toggle), name: .init("local.meeting-copilot.toggle"),
+                                                            object: nil, suspensionBehavior: .deliverImmediately)
         icon()
+        if CommandLine.arguments.contains("--start") && !running() { start() }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.sync() }
     }
 
@@ -89,7 +92,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func start() {
         // 第一次用会弹出系统的权限请求；没给之前录不到对方的声音
-        if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+        if !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess()
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+        }
         phase = .starting
         launch(["copilot.py", "run", "--name", "会议"]) { code, out in
             if code != 0 && self.phase == .starting { self.phase = .idle; self.alert("会议没有启动", String(out.suffix(400))) }

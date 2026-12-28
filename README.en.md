@@ -2,7 +2,7 @@
 
 [中文](README.md)
 
-Press one shortcut when an online meeting starts:
+Press one shortcut when an online meeting starts, or type `mm` in Spotlight or Raycast:
 
 - **Live captions and translation.** What people say appears in a floating window, English to Chinese and Chinese to English.
 - **Speaking suggestions.** When it is your turn, or there is a question worth asking, a line you can read out loud appears at the top. Otherwise it stays quiet.
@@ -36,6 +36,8 @@ Then:
 2. Run `claude auth login` in a terminal.
 3. Press `Control + Option + M`. Allow Screen & System Audio Recording and Microphone, then quit and reopen the app.
 4. After your first meeting, choose to upload and approve Feishu in the browser. Later meetings upload automatically.
+
+To start or stop a meeting, open `mm` from Spotlight or Raycast (it launches the app if needed), or press `Control + Option + M`.
 
 ## Choosing models
 

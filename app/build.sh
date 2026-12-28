@@ -21,4 +21,22 @@ cat > "$A/Contents/Info.plist" <<P
 </dict></plist>
 P
 codesign --force -s - "$A"
-echo "已生成 $A"
+
+# mm：给 Spotlight 和 Raycast 用的快捷入口
+B="$(dirname "$A")/mm.app"
+mkdir -p "$B/Contents/MacOS"
+swiftc -O mm.swift -o "$B/Contents/MacOS/mm"
+cat > "$B/Contents/Info.plist" <<P
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>local.meeting-copilot.mm</string>
+<key>CFBundleName</key><string>mm</string>
+<key>CFBundleExecutable</key><string>mm</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
+</dict></plist>
+P
+codesign --force -s - "$B"
+echo "已生成 $A 和 $B"

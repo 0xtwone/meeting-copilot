@@ -4,7 +4,7 @@
 
 Press one shortcut when an online meeting starts, or type `mm` in Spotlight or Raycast:
 
-- **Live captions and translation.** What people say appears in a floating window, English to Chinese and Chinese to English.
+- **Live captions and translation.** Speech appears in a floating window as people talk, and other people's English is translated to Chinese.
 - **Speaking suggestions.** When it is your turn, or there is a question worth asking, a line you can read out loud appears at the top. Otherwise it stays quiet.
 - **Meeting notes.** Press the shortcut again and it writes the notes and uploads them to your Feishu (Lark) docs.
 
@@ -71,6 +71,7 @@ Edit `config.json`. `auto_upload` can be `notes` (default), `full` (notes and tr
 
 - It can tell you apart from everyone else, but not the other speakers from each other.
 - Muting yourself in the meeting app does not stop local recording of your microphone.
+- It recognises Chinese and English only.
 - Other sounds from your Mac are captured too.
 - People may see the caption window if you share your whole screen.
 

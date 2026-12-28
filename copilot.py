@@ -178,11 +178,11 @@ def run(a):
             threading.Thread(target=capture, args=(who, cmd), daemon=True).start()
 
         os.environ.setdefault("HF_HUB_OFFLINE", "1")   # 模型已在本机，会议中不联网
-        import mlx_whisper
         from huggingface_hub.errors import LocalEntryNotFoundError
         speech = model("whisper")[0]
         try:
-            mlx_whisper.transcribe(np.zeros(SR, dtype=np.float32), path_or_hf_repo=speech)
+            from hear import Heard, Recognizer
+            recognizer = Recognizer(speech, a.terms)
         except LocalEntryNotFoundError:
             emit(f"STATUS 语音识别模型还没下载：{speech}。运行 copilot.py models 查看怎么下载")
             return
@@ -204,7 +204,29 @@ def run(a):
                 self.clear()
 
             def clear(self):
-                self.buf, self.silent, self.voiced, self.language = [], 0, 0, None
+                self.buf, self.flags, self.silent, self.language = [], [], 0, None
+                self.last, self.last_voiced, self.before = None, 0, ""
+
+            @property
+            def voiced(self):
+                return sum(self.flags)
+
+            def hear(self, quick=False):
+                """听手上的内容。边说边显示用快的；说完后没有新内容，而且上次很有把握，就不再听一遍。"""
+                if not quick and self.last and self.last.sure and self.last_voiced == self.voiced:
+                    return self.last
+                h = recognizer(np.concatenate(self.buf), self.language, quick)
+                if len(self.buf) >= 10:                # 听到 2 秒以上，语言就定下来
+                    self.language = h.language
+                self.before = self.last.text if self.last else ""
+                self.last, self.last_voiced = h, self.voiced
+                return h
+
+            def cut(self, sec):
+                n = min(int(sec / 0.2), len(self.buf))
+                lang, self.buf, self.flags = self.language, self.buf[n:], self.flags[n:]
+                self.last, self.last_voiced, self.before = None, 0, ""
+                self.language = lang
 
             def loud(self, c):
                 v = float(np.sqrt(np.mean(c ** 2)))
@@ -214,47 +236,61 @@ def run(a):
                 return v > max(MIC_LOUD, 3 * float(np.percentile(self.levels, 10)))
 
         speakers = {who: Speaker(who) for who in sources}
-        heard = deque(maxlen=6)                        # 对方最近说的话，用来去掉外放时的回声
+        heard = deque(maxlen=10)                        # 对方最近说的话，用来去掉外放时的回声
         count, jobs = 0, deque()                       # jobs：等着翻译的句子
 
-        def recognize(sp):
-            # 判断语言要占一半时间，所以一句话听到 2 秒以上后只判断一次
-            r = mlx_whisper.transcribe(np.concatenate(sp.buf), path_or_hf_repo=speech, language=sp.language,
-                                       condition_on_previous_text=False, initial_prompt=a.terms or None)
-            if len(sp.buf) >= 10:
-                sp.language = r["language"]
-            return " ".join(s["text"].strip() for s in r["segments"]
-                            if s["no_speech_prob"] < 0.6 and s["compression_ratio"] < 2.4).strip()
-
-        def echo(text):
+        def echo(text, more=""):
             """没戴耳机时，麦克风会录到对方的声音；和对方刚说的话大部分重合就不算「我」说的。"""
             words = re.findall(r"[a-z']+|[\u4e00-\u9fff]", text.lower())
-            other = [w for t in heard for w in re.findall(r"[a-z']+|[\u4e00-\u9fff]", t.lower())]
+            other = [w for t in [*heard, more] for w in re.findall(r"[a-z']+|[\u4e00-\u9fff]", t.lower())]
             if len(words) < 4 or not other:
                 return False
             m = difflib.SequenceMatcher(None, words, other, autojunk=False)
             return sum(b.size for b in m.get_matching_blocks() if b.size >= 2) / len(words) > 0.7
 
         def flush(sp):
-            nonlocal count
-            text = recognize(sp) if sp.voiced >= 3 else ""
+            h = sp.hear() if sp.voiced >= 3 else None
             sp.clear()
-            if sp.who == "我" and "对方" in speakers and text:
+            if h and h.text:
+                say(sp.who, h.text, h.language)
+            else:
+                show("live", text="", me=sp.who == "我")
+
+        def say(who, text, language):
+            nonlocal count
+            me = who == "我"
+            if me and "对方" in speakers:
                 near = speakers["对方"]                 # 对方的话可能还没转完，也拿来比
-                if echo(text) or (near.voiced >= 3 and (heard.append(recognize(near)) or echo(text))):
-                    text = ""
-            me = sp.who == "我"
-            if not text:
-                show("live", text="", me=me)
-                return
+                if echo(text) or (near.voiced >= 3 and echo(text, near.hear(quick=True).text)):
+                    show("live", text="", me=True)
+                    return
             if not me:
                 heard.append(text)
             now = time.strftime("%H:%M:%S")
             count += 1
-            emit(f"[{now}] {sp.who}：{text}")
-            show("line", id=count, time=now, text=text, me=me, wait=bool(translate))
-            chinese = len(re.findall(r"[\u4e00-\u9fff]", text)) > len(re.findall(r"[A-Za-z]+", text))
-            jobs.append([count, f"**[{now}] {sp.who}**\n\n{text}\n\n", translate(text, chinese) if translate else iter(()), ""])
+            emit(f"[{now}] {who}：{text}")
+            wants = bool(translate) and not me and language == "en"      # 只翻译对方说的英文
+            show("line", id=count, time=now, text=text, me=me, wait=wants)
+            jobs.append([count, f"**[{now}] {who}**\n\n{text}\n\n", translate(text, False) if wants else iter(()), ""])
+
+        def letters(t):
+            return re.sub(r"\W", "", t.lower())
+
+        def peek(sp):
+            """话没说完，先显示听到的部分；前面已经说完整的句子直接定下来，马上翻译。"""
+            h = sp.hear(quick=True)
+            sec, me = len(sp.buf) * 0.2, sp.who == "我"
+            done_n = 0
+            for n in range(1, len(h.parts)):
+                text = Heard(h.parts[:n], h.language).text
+                # 在句子结尾断开；说了 10 秒还没说完，才在逗号处断开。不能断在半句，否则意思会翻反
+                if (h.sure and h.parts[n - 1][1] < sec - 1 and len(text) > 12 and re.search(r"[.?!。？！,，;；]$" if sec >= 10 else r"[.?!。？！]$", text)
+                        and letters(sp.before).startswith(letters(text))):     # 连续两次听到的一样，才算定下来
+                    done_n = n
+            if done_n:
+                say(sp.who, Heard(h.parts[:done_n], h.language).text, h.language)
+                sp.cut(h.parts[done_n - 1][1])
+            show("live", text=Heard(h.parts[done_n:], h.language).text, me=me)
 
         def step():
             """翻译往前走一个词。翻译和识别轮流进行，翻译时字幕也不会停住。"""
@@ -288,20 +324,19 @@ def run(a):
             if c is None:
                 flush(sp); continue
             loud = sp.loud(c)
-            sp.voiced, sp.silent = (sp.voiced + 1, 0) if loud else (sp.voiced, sp.silent + 1)
+            sp.silent = 0 if loud else sp.silent + 1
             if loud:
                 VOICE.touch()
-            if sp.voiced:
-                sp.buf.append(c)
-            sec = len(sp.buf) * 0.2
-            # 停顿约 1 秒就断句；连着说时找短停顿断开，最长 14 秒
-            if sp.voiced and ((sp.silent >= 4 and sec >= 6) or (sp.silent >= 2 and sec >= 9) or sp.silent >= 5 or sec >= 14):
+            if loud or sp.voiced:
+                sp.buf.append(c); sp.flags.append(loud)
+            v, sec = sp.voiced, len(sp.buf) * 0.2
+            ended = sp.last and sp.last.sure and sp.last_voiced == v and re.search(r"[.?!。？！]$", sp.last.text)
+            # 停顿约 1 秒就断句，句子听着已经完整时只等 0.6 秒；一直没有停顿时最长 20 秒
+            if v and ((sp.silent >= 3 and ended) or sp.silent >= 5 or sec >= 20):
                 flush(sp)
-            elif sp.voiced >= 3 and audio.qsize() < 6 and time.time() - sp.peeked > (2.5 if jobs else 1):
-                # 话没说完，先显示听到的部分。对方正在说话时，麦克风里多半是回声，不显示
-                if who == "对方" or "对方" not in speakers or speakers["对方"].voiced < 3:
-                    show("live", text=recognize(sp), me=who == "我")
-                    sp.peeked = time.time()
+            elif v >= 3 and v != sp.last_voiced and audio.qsize() < 6 and time.time() - sp.peeked > (1.6 if jobs else 0.8):
+                peek(sp)
+                sp.peeked = time.time()
         for sp in speakers.values():
             flush(sp)
         while jobs:
